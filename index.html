@@ -20,6 +20,73 @@
     /* Para evitar que los tooltips se corten si exceden el contenedor */
     body {
       overflow-x: hidden;
+      transition: background-color 0.3s ease;
+    }
+
+    /* Animaciones suaves */
+    .event-card {
+      transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    .event-card:hover {
+      transform: scale(1.02);
+    }
+
+    .expand-animation {
+      animation: slideDown 0.3s ease-out;
+    }
+
+    @keyframes slideDown {
+      from {
+        opacity: 0;
+        max-height: 0;
+      }
+      to {
+        opacity: 1;
+        max-height: 500px;
+      }
+    }
+
+    /* Estilos para modo oscuro */
+    .dark {
+      background-color: #1a202c;
+      color: #e2e8f0;
+    }
+
+    .dark .bg-gray-100 {
+      background-color: #2d3748;
+    }
+
+    .dark .bg-white {
+      background-color: #2d3748;
+      color: #e2e8f0;
+    }
+
+    .dark .text-gray-700 {
+      color: #cbd5e0;
+    }
+
+    .dark .bg-gray-50 {
+      background-color: #1a202c;
+    }
+
+    /* Smooth scrolling */
+    html {
+      scroll-behavior: smooth;
+    }
+
+    /* Highlight effect */
+    .highlight-event {
+      animation: pulse 1s ease-in-out;
+    }
+
+    @keyframes pulse {
+      0%, 100% {
+        box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.7);
+      }
+      50% {
+        box-shadow: 0 0 20px 10px rgba(59, 130, 246, 0.3);
+      }
     }
   </style>
 </head>
@@ -32,7 +99,7 @@
     // -----------------------------------------------------------
     // 1. Ajustes de React y React Icons
     // -----------------------------------------------------------
-    const { useState, useMemo } = React;
+    const { useState, useMemo, useEffect, useRef } = React;
     const faIcons = (window.ReactIcons && (window.ReactIcons.fa || window.ReactIcons.Fa)) || {};
     const FaChevronDown = faIcons.FaChevronDown || (() => '▼');
     const FaChevronUp   = faIcons.FaChevronUp   || (() => '▲');
@@ -552,17 +619,101 @@
       const [selectedCiv, setSelectedCiv] = useState('all');
       const [useCommonEra, setUseCommonEra] = useState(false);
       const [expandedIndex, setExpandedIndex] = useState(null);
+      const [searchTerm, setSearchTerm] = useState('');
+      const [zoomLevel, setZoomLevel] = useState(1);
+      const [darkMode, setDarkMode] = useState(false);
+      const [yearRange, setYearRange] = useState([null, null]);
+      const [showStats, setShowStats] = useState(false);
+      const [highlightedEvent, setHighlightedEvent] = useState(null);
+      const timelineRef = useRef(null);
 
       // Al hacer clic, expandir/contraer descripción
       const toggleExpand = (idx) => {
         setExpandedIndex((prev) => prev === idx ? null : idx);
       };
 
-      // Filtrar eventos según la civilización
+      // Efecto para modo oscuro
+      useEffect(() => {
+        if (darkMode) {
+          document.body.classList.add('dark');
+        } else {
+          document.body.classList.remove('dark');
+        }
+      }, [darkMode]);
+
+      // Atajos de teclado
+      useEffect(() => {
+        const handleKeyPress = (e) => {
+          if (e.ctrlKey || e.metaKey) {
+            switch(e.key) {
+              case 'f':
+                e.preventDefault();
+                document.getElementById('search-input')?.focus();
+                break;
+              case 'd':
+                e.preventDefault();
+                setDarkMode(!darkMode);
+                break;
+              case '+':
+              case '=':
+                e.preventDefault();
+                setZoomLevel(prev => Math.min(prev + 0.2, 3));
+                break;
+              case '-':
+                e.preventDefault();
+                setZoomLevel(prev => Math.max(prev - 0.2, 0.5));
+                break;
+            }
+          }
+        };
+        window.addEventListener('keydown', handleKeyPress);
+        return () => window.removeEventListener('keydown', handleKeyPress);
+      }, [darkMode]);
+
+      // Resetear filtros
+      const resetFilters = () => {
+        setSelectedCiv('all');
+        setSearchTerm('');
+        setYearRange([null, null]);
+        setZoomLevel(1);
+        setExpandedIndex(null);
+      };
+
+      // Navegar a período
+      const navigateToPeriod = (period) => {
+        const periodData = PERIODS.find(p => p.label === period);
+        if (periodData) {
+          setYearRange([periodData.start, periodData.end]);
+        }
+      };
+
+      // Filtrar eventos según la civilización, búsqueda y rango de años
       const filteredEvents = useMemo(() => {
-        if (selectedCiv === 'all') return ALL_EVENTS;
-        return ALL_EVENTS.filter(ev => ev.civilization === selectedCiv);
-      }, [selectedCiv]);
+        let events = ALL_EVENTS;
+
+        // Filtrar por civilización
+        if (selectedCiv !== 'all') {
+          events = events.filter(ev => ev.civilization === selectedCiv);
+        }
+
+        // Filtrar por búsqueda
+        if (searchTerm) {
+          const term = searchTerm.toLowerCase();
+          events = events.filter(ev =>
+            ev.event.toLowerCase().includes(term) ||
+            ev.description.toLowerCase().includes(term)
+          );
+        }
+
+        // Filtrar por rango de años
+        if (yearRange[0] !== null && yearRange[1] !== null) {
+          events = events.filter(ev =>
+            ev.year >= yearRange[0] && ev.year <= yearRange[1]
+          );
+        }
+
+        return events;
+      }, [selectedCiv, searchTerm, yearRange]);
 
       // Calcular años mínimo y máximo de los eventos filtrados
       const [minYear, maxYear] = useMemo(() => {
@@ -573,8 +724,21 @@
         ];
       }, [filteredEvents]);
 
-      // Hacemos la línea muy larga para evitar solapamientos
-      const baseHeight = 20000; 
+      // Estadísticas
+      const stats = useMemo(() => {
+        const civCounts = {};
+        filteredEvents.forEach(ev => {
+          civCounts[ev.civilization] = (civCounts[ev.civilization] || 0) + 1;
+        });
+        return {
+          total: filteredEvents.length,
+          byCivilization: civCounts,
+          yearSpan: filteredEvents.length > 0 ? maxYear - minYear : 0
+        };
+      }, [filteredEvents, minYear, maxYear]);
+
+      // Hacemos la línea muy larga para evitar solapamientos, aplicando zoom
+      const baseHeight = 20000 * zoomLevel;
       const totalRange = maxYear - minYear || 1;
       const scale = baseHeight / totalRange; // px por año
       const timelineHeight = baseHeight + 300; // algo extra de margen
@@ -632,67 +796,201 @@
 
       return (
         <div className="max-w-6xl mx-auto p-4">
-          <h1 className="text-3xl font-bold mb-6 text-center">
-            Línea de Tiempo Proporcional
-          </h1>
+          <div className="flex justify-between items-center mb-6">
+            <h1 className="text-3xl font-bold">
+              Línea de Tiempo Proporcional
+            </h1>
+            <div className="flex gap-2">
+              <button
+                onClick={() => setDarkMode(!darkMode)}
+                className="px-4 py-2 bg-gray-700 text-white rounded hover:bg-gray-600"
+                title="Ctrl/Cmd + D"
+              >
+                {darkMode ? '☀️ Claro' : '🌙 Oscuro'}
+              </button>
+              <button
+                onClick={() => setShowStats(!showStats)}
+                className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700"
+              >
+                📊 {showStats ? 'Ocultar' : 'Mostrar'} Estadísticas
+              </button>
+              <button
+                onClick={resetFilters}
+                className="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700"
+              >
+                🔄 Resetear
+              </button>
+            </div>
+          </div>
 
-          {/* Filtros */}
-          <div className="flex justify-center gap-3 flex-wrap mb-4">
-            <button
-              onClick={() => setSelectedCiv('all')}
-              className={`
-                px-4 py-2 rounded
-                ${selectedCiv==='all' ? 'bg-gray-800 text-white' : 'bg-gray-200 hover:bg-gray-300'}
-              `}
-            >
-              Todas
-            </button>
-            <button
-              onClick={() => setSelectedCiv('egipcia')}
-              className={`
-                px-4 py-2 rounded
-                ${selectedCiv==='egipcia' ? 'bg-yellow-600 text-white' : 'bg-yellow-200 hover:bg-yellow-300'}
-              `}
-            >
-              Egipcia
-            </button>
-            <button
-              onClick={() => setSelectedCiv('griega')}
-              className={`
-                px-4 py-2 rounded
-                ${selectedCiv==='griega' ? 'bg-blue-600 text-white' : 'bg-blue-200 hover:bg-blue-300'}
-              `}
-            >
-              Griega
-            </button>
-            <button
-              onClick={() => setSelectedCiv('romana')}
-              className={`
-                px-4 py-2 rounded
-                ${selectedCiv==='romana' ? 'bg-red-600 text-white' : 'bg-red-200 hover:bg-red-300'}
-              `}
-            >
-              Romana
-            </button>
-            <button
-              onClick={() => setSelectedCiv('otros')}
-              className={`
-                px-4 py-2 rounded
-                ${selectedCiv==='otros' ? 'bg-purple-600 text-white' : 'bg-purple-200 hover:bg-purple-300'}
-              `}
-            >
-              Otros
-            </button>
+          {/* Panel de Estadísticas */}
+          {showStats && (
+            <div className="bg-white dark:bg-gray-800 p-4 rounded-lg shadow-lg mb-4">
+              <h2 className="text-xl font-bold mb-3">📈 Estadísticas</h2>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div className="text-center">
+                  <div className="text-3xl font-bold text-blue-600">{stats.total}</div>
+                  <div className="text-sm text-gray-600 dark:text-gray-400">Total Eventos</div>
+                </div>
+                <div className="text-center">
+                  <div className="text-3xl font-bold text-purple-600">{stats.yearSpan}</div>
+                  <div className="text-sm text-gray-600 dark:text-gray-400">Años de Historia</div>
+                </div>
+                {Object.entries(stats.byCivilization).map(([civ, count]) => (
+                  <div key={civ} className="text-center">
+                    <div className="text-2xl font-bold text-gray-700 dark:text-gray-300">{count}</div>
+                    <div className="text-sm text-gray-600 dark:text-gray-400 capitalize">{civ}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Búsqueda */}
+          <div className="mb-4">
+            <input
+              id="search-input"
+              type="text"
+              placeholder="🔍 Buscar eventos... (Ctrl/Cmd + F)"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            />
+          </div>
+
+          {/* Controles de Zoom */}
+          <div className="mb-4 bg-white dark:bg-gray-800 p-4 rounded-lg shadow">
+            <div className="flex items-center justify-between mb-2">
+              <label className="font-semibold">🔍 Zoom: {zoomLevel.toFixed(1)}x</label>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setZoomLevel(prev => Math.max(prev - 0.2, 0.5))}
+                  className="px-3 py-1 bg-gray-200 dark:bg-gray-700 rounded hover:bg-gray-300 dark:hover:bg-gray-600"
+                  title="Ctrl/Cmd + -"
+                >
+                  −
+                </button>
+                <button
+                  onClick={() => setZoomLevel(1)}
+                  className="px-3 py-1 bg-gray-200 dark:bg-gray-700 rounded hover:bg-gray-300 dark:hover:bg-gray-600"
+                >
+                  Reset
+                </button>
+                <button
+                  onClick={() => setZoomLevel(prev => Math.min(prev + 0.2, 3))}
+                  className="px-3 py-1 bg-gray-200 dark:bg-gray-700 rounded hover:bg-gray-300 dark:hover:bg-gray-600"
+                  title="Ctrl/Cmd + +"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+            <input
+              type="range"
+              min="0.5"
+              max="3"
+              step="0.1"
+              value={zoomLevel}
+              onChange={(e) => setZoomLevel(parseFloat(e.target.value))}
+              className="w-full"
+            />
+          </div>
+
+          {/* Navegación rápida a períodos */}
+          <div className="mb-4">
+            <label className="font-semibold mb-2 block">⚡ Navegación Rápida:</label>
+            <div className="flex gap-2 flex-wrap">
+              {PERIODS.map((period) => (
+                <button
+                  key={period.label}
+                  onClick={() => navigateToPeriod(period.label)}
+                  className="px-3 py-1 bg-gradient-to-r from-blue-500 to-purple-600 text-white rounded hover:from-blue-600 hover:to-purple-700"
+                >
+                  {period.label}
+                </button>
+              ))}
+              <button
+                onClick={() => setYearRange([null, null])}
+                className="px-3 py-1 bg-gray-200 dark:bg-gray-700 rounded hover:bg-gray-300 dark:hover:bg-gray-600"
+              >
+                Ver Todo
+              </button>
+            </div>
+          </div>
+
+          {/* Filtros de Civilización */}
+          <div className="mb-4">
+            <label className="font-semibold mb-2 block">🏛️ Civilizaciones:</label>
+            <div className="flex justify-center gap-3 flex-wrap">
+              <button
+                onClick={() => setSelectedCiv('all')}
+                className={`
+                  px-4 py-2 rounded transition-all
+                  ${selectedCiv==='all' ? 'bg-gray-800 text-white shadow-lg scale-105' : 'bg-gray-200 hover:bg-gray-300 dark:bg-gray-700 dark:hover:bg-gray-600'}
+                `}
+              >
+                🌍 Todas ({ALL_EVENTS.length})
+              </button>
+              <button
+                onClick={() => setSelectedCiv('egipcia')}
+                className={`
+                  px-4 py-2 rounded transition-all
+                  ${selectedCiv==='egipcia' ? 'bg-yellow-600 text-white shadow-lg scale-105' : 'bg-yellow-200 hover:bg-yellow-300 dark:bg-yellow-700 dark:hover:bg-yellow-600'}
+                `}
+              >
+                🏛️ Egipcia ({ALL_EVENTS.filter(e => e.civilization === 'egipcia').length})
+              </button>
+              <button
+                onClick={() => setSelectedCiv('griega')}
+                className={`
+                  px-4 py-2 rounded transition-all
+                  ${selectedCiv==='griega' ? 'bg-blue-600 text-white shadow-lg scale-105' : 'bg-blue-200 hover:bg-blue-300 dark:bg-blue-700 dark:hover:bg-blue-600'}
+                `}
+              >
+                🏺 Griega ({ALL_EVENTS.filter(e => e.civilization === 'griega').length})
+              </button>
+              <button
+                onClick={() => setSelectedCiv('romana')}
+                className={`
+                  px-4 py-2 rounded transition-all
+                  ${selectedCiv==='romana' ? 'bg-red-600 text-white shadow-lg scale-105' : 'bg-red-200 hover:bg-red-300 dark:bg-red-700 dark:hover:bg-red-600'}
+                `}
+              >
+                🏛️ Romana ({ALL_EVENTS.filter(e => e.civilization === 'romana').length})
+              </button>
+              <button
+                onClick={() => setSelectedCiv('otros')}
+                className={`
+                  px-4 py-2 rounded transition-all
+                  ${selectedCiv==='otros' ? 'bg-purple-600 text-white shadow-lg scale-105' : 'bg-purple-200 hover:bg-purple-300 dark:bg-purple-700 dark:hover:bg-purple-600'}
+                `}
+              >
+                🌏 Otros ({ALL_EVENTS.filter(e => e.civilization === 'otros').length})
+              </button>
+            </div>
           </div>
 
           {/* Toggle BCE/CE */}
-          <div className="flex items-center justify-center mb-6">
-            <label className="mr-2 font-semibold text-gray-700">Usar BCE/CE:</label>
-            <input
-              type="checkbox"
-              checked={useCommonEra}
-              onChange={() => setUseCommonEra(!useCommonEra)}
-            />
+          <div className="flex items-center justify-center mb-6 bg-white dark:bg-gray-800 p-3 rounded-lg shadow">
+            <label className="mr-3 font-semibold">📅 Formato de fecha:</label>
+            <label className="relative inline-flex items-center cursor-pointer">
+              <input
+                type="checkbox"
+                checked={useCommonEra}
+                onChange={() => setUseCommonEra(!useCommonEra)}
+                className="sr-only peer"
+              />
+              <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-600"></div>
+              <span className="ml-3 text-sm font-medium">
+                {useCommonEra ? 'BCE/CE' : 'a.C./d.C.'}
+              </span>
+            </label>
+          </div>
+
+          {/* Información de resultados */}
+          <div className="text-center mb-4 text-sm text-gray-600 dark:text-gray-400">
+            Mostrando {filteredEvents.length} eventos
+            {searchTerm && ` para "${searchTerm}"`}
           </div>
 
           {/* Sin eventos */}
@@ -703,14 +1001,16 @@
           )}
 
           {/* CONTENEDOR TIMELINE */}
-          <div 
-            className="relative mx-auto bg-gray-50"
+          <div
+            ref={timelineRef}
+            className="relative mx-auto bg-gray-50 dark:bg-gray-900 rounded-lg"
             style={{
               width: '100%',
               maxWidth: '900px',
               height: timelineHeight + 'px',
-              overflow: 'hidden',
-              border: '1px solid #ccc'
+              overflow: 'auto',
+              border: '2px solid #ccc',
+              scrollBehavior: 'smooth'
             }}
           >
             {/* Periodos de fondo */}
@@ -769,7 +1069,7 @@
 
                   {/* Pequeño círculo en el centro de la línea, con color */}
                   <div
-                    className={`absolute w-6 h-6 rounded-full shadow-md border-2 border-white
+                    className={`absolute w-6 h-6 rounded-full shadow-md border-2 border-white transition-transform hover:scale-150
                       ${getColorClass(ev.civilization)}
                     `}
                     style={{
@@ -779,40 +1079,61 @@
                         : { left: '-6%', transform: 'translateX(-50%)' })
                     }}
                   >
-                    {/* Tooltip con nombre del evento al hacer hover */}
-                    <div className="invisible group-hover:visible absolute bg-black text-white text-xs py-1 px-2 rounded -top-8 left-[-20px] w-40 text-center">
-                      {ev.event}
+                    {/* Tooltip mejorado con más información */}
+                    <div className="invisible group-hover:visible absolute bg-black text-white text-xs py-2 px-3 rounded-lg shadow-xl -top-20 left-1/2 transform -translate-x-1/2 w-48 z-50">
+                      <div className="font-bold mb-1">{ev.event}</div>
+                      <div className="text-gray-300">{formatYear(ev.year)}</div>
+                      <div className="text-gray-400 text-xs capitalize mt-1">
+                        {ev.civilization}
+                      </div>
+                      <div className="absolute bottom-0 left-1/2 transform -translate-x-1/2 translate-y-full">
+                        <div className="border-4 border-transparent border-t-black"></div>
+                      </div>
                     </div>
                   </div>
 
                   {/* Caja del evento (tarjeta) */}
-                  <div className="bg-white p-4 shadow-lg rounded-lg hover:shadow-xl transition-shadow">
-                    <div 
-                      className="flex justify-between items-center cursor-pointer"
+                  <div
+                    className={`event-card bg-white dark:bg-gray-800 p-4 shadow-lg rounded-lg hover:shadow-2xl transition-all cursor-pointer ${highlightedEvent === i ? 'highlight-event' : ''}`}
+                    onMouseEnter={() => setHighlightedEvent(i)}
+                    onMouseLeave={() => setHighlightedEvent(null)}
+                  >
+                    <div
+                      className="flex justify-between items-center"
                       onClick={() => toggleExpand(i)}
                     >
                       <h3 className="font-bold text-xl mr-2">
                         {ev.event}
                       </h3>
-                      {isOpen ? <FaChevronUp /> : <FaChevronDown />}
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs bg-gray-200 dark:bg-gray-700 px-2 py-1 rounded">
+                          #{i + 1}
+                        </span>
+                        {isOpen ? <FaChevronUp /> : <FaChevronDown />}
+                      </div>
                     </div>
 
                     {/* Subtítulo: año */}
-                    <div className="text-sm font-semibold text-gray-500 mt-1">
+                    <div className="text-sm font-semibold text-gray-500 dark:text-gray-400 mt-1">
                       {formatYear(ev.year)}
                     </div>
 
-                    {/* Descripción expandida */}
+                    {/* Descripción expandida con animación */}
                     {isOpen && (
-                      <div className="mt-2 text-gray-700">
-                        <p className="mb-2">{ev.description}</p>
-                        <span 
-                          className={`inline-block px-3 py-1 rounded-full text-white text-sm
-                            ${getColorClass(ev.civilization)}
-                          `}
-                        >
-                          Civilización {ev.civilization}
-                        </span>
+                      <div className="mt-2 text-gray-700 dark:text-gray-300 expand-animation">
+                        <p className="mb-3 leading-relaxed">{ev.description}</p>
+                        <div className="flex flex-wrap gap-2 items-center">
+                          <span
+                            className={`inline-block px-3 py-1 rounded-full text-white text-sm capitalize
+                              ${getColorClass(ev.civilization)}
+                            `}
+                          >
+                            🏛️ {ev.civilization}
+                          </span>
+                          <span className="text-xs text-gray-500 dark:text-gray-400">
+                            📅 Año {ev.year}
+                          </span>
+                        </div>
                       </div>
                     )}
                   </div>
